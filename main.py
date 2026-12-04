@@ -90,6 +90,80 @@ def find_favorite(rounds: list[Round]) -> str:
     return best
 
 
+def career_longest_drive(rounds: list[Round]) -> int:
+    """Find the longest drive across every logged round.
+
+    Args:
+        rounds: the list of Round objects to search.
+
+    Returns:
+        The largest longest_drive in yards, or 0 if there are no rounds.
+    """
+    best = 0
+    for r in rounds:
+        if r.longest_drive > best:
+            best = r.longest_drive
+    return best
+
+
+def career_longest_putt(rounds: list[Round]) -> int:
+    """Find the longest made putt across every logged round.
+
+    Args:
+        rounds: the list of Round objects to search.
+
+    Returns:
+        The largest longest_putt in feet, or 0 if there are no rounds.
+    """
+    best = 0
+    for r in rounds:
+        if r.longest_putt > best:
+            best = r.longest_putt
+    return best
+
+
+def average_of_field(rounds: list[Round], field: str) -> float:
+    """Average one numeric Round field over all rounds.
+
+    Args:
+        rounds: the list of Round objects.
+        field: one of "score", "fairways_hit", "greens_hit", "putts".
+
+    Returns:
+        The average rounded to 1 decimal, or 0.0 if there are no rounds.
+    """
+    if len(rounds) == 0:
+        return 0.0
+    total = 0
+    for r in rounds:
+        if field == "score":
+            total += r.score
+        elif field == "fairways_hit":
+            total += r.fairways_hit
+        elif field == "greens_hit":
+            total += r.greens_hit
+        elif field == "putts":
+            total += r.putts
+    return round(total / len(rounds), 1)
+
+
+def count_rounds_under(rounds: list[Round], limit: int) -> int:
+    """Count rounds with a score below a limit.
+
+    Args:
+        rounds: the list of Round objects.
+        limit: the score to beat (for example 90 or COURSE_PAR).
+
+    Returns:
+        How many rounds scored strictly less than limit.
+    """
+    count = 0
+    for r in rounds:
+        if r.score < limit:
+            count += 1
+    return count
+
+
 # ---------- Route 1: home ----------
 @route
 def index(state: State) -> Page:
@@ -298,8 +372,7 @@ def delete_round(state: State, number: str) -> Page:
 def stats_page(state: State) -> Page:
     """Show summary statistics across all rounds.
 
-    Purpose: display best score, average putts, longest drive, handicap
-    and favorite course.
+    Purpose: display career records, averages, percentages and handicap.
 
     Args:
         state: the current State; state.rounds is looped over.
@@ -311,25 +384,45 @@ def stats_page(state: State) -> Page:
         return Page(state, [Header("Statistics"), "Add a round first.",
                             Button("Back", index)])
     best = state.rounds[0].score
-    total_putts = 0
-    longest_drive = 0
+    worst = state.rounds[0].score
     for r in state.rounds:
         if r.score < best:
             best = r.score
-        total_putts += r.putts
-        if r.longest_drive > longest_drive:
-            longest_drive = r.longest_drive
-    avg_putts = round(total_putts / len(state.rounds), 1)
+        if r.score > worst:
+            worst = r.score
+
+    games = len(state.rounds)
+    fw_pct = round(average_of_field(state.rounds, "fairways_hit") / 14 * 100, 1)
+    gir_pct = round(average_of_field(state.rounds, "greens_hit") / 18 * 100, 1)
+    putts_per_hole = round(average_of_field(state.rounds, "putts") / 18, 2)
+
     return Page(state, [
         Header("Statistics for " + state.golfer_name),
-        "Rounds played: " + str(len(state.rounds)),
-        "Handicap (vs par " + str(COURSE_PAR) + "): " + str(state.handicap),
+        Header("Career records", 3),
+        "Rounds played: " + str(games),
+        "Career longest drive: " + str(career_longest_drive(state.rounds)) + " yards",
+        "Career longest putt: " + str(career_longest_putt(state.rounds)) + " feet",
         "Best score: " + str(best),
-        "Average putts: " + str(avg_putts),
-        "Longest drive: " + str(longest_drive) + " yards",
+        "Worst score: " + str(worst),
+        HorizontalRule(),
+        Header("Averages", 3),
+        "Scoring average: " + str(average_of_field(state.rounds, "score")),
+        "Handicap (vs par " + str(COURSE_PAR) + "): " + str(state.handicap),
+        "Average putts per round: " + str(average_of_field(state.rounds, "putts")),
+        "Putts per hole: " + str(putts_per_hole),
+        HorizontalRule(),
+        Header("Accuracy", 3),
+        "Fairways hit: " + str(fw_pct) + "%",
+        "Greens in regulation: " + str(gir_pct) + "%",
+        HorizontalRule(),
+        Header("Milestones", 3),
+        "Rounds under par: " + str(count_rounds_under(state.rounds, COURSE_PAR)),
+        "Rounds under 90: " + str(count_rounds_under(state.rounds, 90)),
+        "Rounds under 80: " + str(count_rounds_under(state.rounds, 80)),
         "Favorite course: " + state.favorite_course,
         Button("Back", index),
     ])
+
 
 set_website_title("Golf Tracker")
 set_site_information(
@@ -344,4 +437,3 @@ set_website_framed(False)
 
 
 start_server(State("", [], "Ready.", 0.0, ""))
-
