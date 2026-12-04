@@ -53,6 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           MAIN_FILE=""
           for candidate in main.py Main.py app.py App.py; do
             if [[ -f "$candidate" ]]; then
@@ -60,16 +61,20 @@ jobs:
               break
             fi
           done
+
           if [[ -z "$MAIN_FILE" ]]; then
             echo "No Drafter entry file found. Expected one of: main.py, Main.py, app.py, App.py" >&2
             exit 1
           fi
+
           echo "main_file=$MAIN_FILE" >> "$GITHUB_OUTPUT"
           echo "Using Drafter entry file: $MAIN_FILE"
+
       - name: Prepare course diagnostics environment
         shell: bash
         run: |
           set -euo pipefail
+
           # Preserve student requirements, but do not allow an old Drafter
           # pin to replace the v2 version selected by this workflow.
           : > "$STUDENT_REQUIREMENTS"
@@ -77,7 +82,9 @@ jobs:
             grep -Eiv '^[[:space:]]*drafter(\[[^]]*\])?([[:space:]<>=!~@;]|$)' \
               requirements.txt > "$STUDENT_REQUIREMENTS" || true
           fi
+
           uv venv "$DIAGNOSTIC_VENV" --python 3.12
+
           # Keep the course diagnostics in one environment. In particular,
           # analyze_drafter_site imports mypy at runtime.
           uv pip install --python "$DIAGNOSTIC_VENV/bin/python" \
@@ -89,16 +96,19 @@ jobs:
             bakery \
             matplotlib \
             pillow
+
           if [[ -s "$STUDENT_REQUIREMENTS" ]]; then
             uv pip install \
               --python "$DIAGNOSTIC_VENV/bin/python" \
               -r "$STUDENT_REQUIREMENTS"
+
             # A nested -r file could contain an old Drafter constraint.
             # Reassert the workflow's Drafter v2 requirement afterward.
             uv pip install \
               --python "$DIAGNOSTIC_VENV/bin/python" \
               "$DRAFTER_SPEC"
           fi
+
           # Fail early if one of the required diagnostic tools was not
           # installed correctly.
           "$DIAGNOSTIC_VENV/bin/python" - <<'PY'
@@ -106,15 +116,19 @@ jobs:
           import mypy
           import pylint
           import analyze_drafter_site
+
           print("Coverage, MyPy, PyLint, and analyze_drafter_site are importable.")
           PY
+
       - name: Build Drafter v2 site
         id: build_site
         shell: bash
         run: |
           set -euo pipefail
+
           MAIN_FILE="${{ steps.main.outputs.main_file }}"
           BUILD_LOG="$RUNNER_TEMP/drafter-build.log"
+
           # Drafter v2 accepts semicolon-separated --additional-paths and can
           # copy both files and directories. Preserve the old workflow's
           # convenient behavior of publishing the student's visible project
@@ -129,6 +143,7 @@ jobs:
             esac
             ADDITIONAL_PATHS+=("$path")
           done
+
           # uvx gives Drafter its own disposable environment. If the student's
           # project has requirements.txt, layer those packages into the same
           # environment so imports needed while compiling can succeed.
@@ -144,21 +159,25 @@ jobs:
               DRAFTER_RUN+=(--with-requirements "$FILTERED_REQUIREMENTS")
             fi
           fi
+
           DRAFTER_RUN+=(
             drafter "$MAIN_FILE"
             --compile
             --output-directory _site
             --production
           )
+
           for path in "${ADDITIONAL_PATHS[@]}"; do
             DRAFTER_RUN+=(--additional-paths "$path")
           done
+
           # Keep the course dashboard reachable from Drafter's generated
           # auxiliary links without coupling the dashboard to the build itself.
           DRAFTER_RUN+=(
             --external-pages "dashboard/ Dashboard"
             --external-pages "${{ github.server_url }}/${{ github.repository }} Repository"
           )
+
           {
             echo "Drafter v2 deployment build"
             echo "Repository: ${{ github.repository }}"
@@ -171,10 +190,13 @@ jobs:
             echo
             "${DRAFTER_RUN[@]}"
           } 2>&1 | tee "$BUILD_LOG"
+
           # GitHub Pages should serve Drafter's generated static files as-is.
           touch _site/.nojekyll
+
           mkdir -p _site/dashboard
           cp "$BUILD_LOG" _site/dashboard/build.log
+
           # Drafter v2 assertions execute before start_server during compilation.
           # Surface their SUCCESS/FAILURE lines without running the application a
           # second time or relying on the removed v1 DRAFTER_SKIP mechanism.
@@ -182,6 +204,7 @@ jobs:
           if [[ ! -s _site/dashboard/tests.txt ]]; then
             echo "No Drafter assertion output was detected during compilation." > _site/dashboard/tests.txt
           fi
+
       - name: Run tests and output code coverage
         id: coverage
         shell: bash
@@ -189,9 +212,12 @@ jobs:
           DRAFTER_SKIP: "true"
         run: |
           set -euo pipefail
+
           MAIN_FILE="${{ steps.main.outputs.main_file }}"
           mkdir -p _site/dashboard/coverage
+
           "$DIAGNOSTIC_VENV/bin/python" -m coverage erase
+
           "$DIAGNOSTIC_VENV/bin/python" -m coverage run "$MAIN_FILE" \
              2>&1 | tee _site/dashboard/coverage.txt
           
@@ -205,13 +231,16 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p _site/dashboard
+
           shopt -s nullglob
           PYTHON_FILES=(*.py)
+
           if (( ${#PYTHON_FILES[@]} == 0 )); then
             echo "No top-level Python files found." \
               | tee _site/dashboard/lint.txt
             exit 0
           fi
+
           "$DIAGNOSTIC_VENV/bin/python" -m pylint \
             "${PYTHON_FILES[@]}" \
             --exit-zero \
@@ -222,23 +251,29 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+
           MAIN_FILE="${{ steps.main.outputs.main_file }}"
           MYPY_CONFIG="mypy.ini"
+
           # Respect a student/instructor-provided config. Otherwise use the
           # same Bakery compatibility rule as the previous workflow, without
           # modifying the repository during the build.
           if [[ ! -f "$MYPY_CONFIG" ]]; then
             MYPY_CONFIG="$RUNNER_TEMP/drafter-mypy.ini"
+
             cat > "$MYPY_CONFIG" <<'INI'
           [mypy]
+
           [mypy-bakery.*]
           ignore_missing_imports = True
           INI
           fi
+
           "$DIAGNOSTIC_VENV/bin/python" -m mypy \
             --config-file "$MYPY_CONFIG" \
             "$MAIN_FILE" \
             2>&1 | tee _site/dashboard/type.txt
+
       # Course-specific static analysis. This is not required by Drafter v2.
       # It is kept because the previous workflow used it for grading support.
       # The tool predates Drafter v2, so treat its report as advisory until its
@@ -255,11 +290,13 @@ jobs:
             --output-dir _site/dashboard/analysis \
             --no-stdout \
             2>&1 | tee _site/dashboard/analysis.log
+
       - name: Record commit history
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           git log --oneline --decorate --graph --all -n 50 > _site/dashboard/commits.txt
+
       - name: Create deployment dashboard
         if: ${{ !cancelled() }}
         shell: bash
@@ -267,15 +304,19 @@ jobs:
           python - <<'PY'
           from html import escape
           from pathlib import Path
+
           dashboard = Path("_site/dashboard")
           dashboard.mkdir(parents=True, exist_ok=True)
+
           build_log = dashboard / "build.log"
           build_text = build_log.read_text(encoding="utf-8", errors="replace") if build_log.exists() else "Build log unavailable."
+
           analysis_link = ""
           if (dashboard / "analysis" / "analysis.html").exists():
               analysis_link = '<li><a href="analysis/analysis.html">Drafter Site Analysis</a>: course-specific static analysis.</li>'
           elif (dashboard / "analysis.log").exists():
               analysis_link = '<li><a href="analysis.log">Drafter Site Analysis Log</a>: analyzer output or failure details.</li>'
+
           html = f"""<!doctype html>
           <html lang="en">
           <head>
@@ -311,6 +352,7 @@ jobs:
           """
           (dashboard / "index.html").write_text(html, encoding="utf-8")
           PY
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@main
         with:
@@ -324,6 +366,9 @@ jobs:
     needs: build
 
     steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
